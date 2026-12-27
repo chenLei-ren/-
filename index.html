@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>单文件远程控制 · WebRTC P2P</title>
+<style>
+  :root{
+    --bg:#f4f6fb; --card:#ffffff; --ink:#162033; --muted:#64748b;
+    --line:#e2e8f0; --brand:#3b5bdb; --brand-soft:#edf2ff;
+    --ok:#0f9d58; --ok-soft:#e7f7ee; --warn:#d97706; --warn-soft:#fff6e5;
+    --danger:#dc2626; --shadow:0 6px 24px rgba(22,32,51,.06);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "Microsoft YaHei",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:24px 20px 48px}
+  header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+  h1{margin:0;font-size:22px;letter-spacing:.2px}
+  .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:600;background:var(--brand-soft);color:var(--brand)}
+  .pill.ok{background:var(--ok-soft);color:var(--ok)}
+  .pill.warn{background:var(--warn-soft);color:var(--warn)}
+  .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:18px}
+  .card h2{margin:0 0 4px;font-size:16px;display:flex;align-items:center;gap:8px}
+  .badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:var(--brand-soft);color:var(--brand)}
+  .hint{color:var(--muted);font-size:12px;margin:0 0 14px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+  button{border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 14px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+  button:hover:not(:disabled){border-color:var(--brand);color:var(--brand)}
+  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  button.primary:hover:not(:disabled){background:#2f4bc7;color:#fff}
+  button.danger{color:var(--danger);border-color:#fecaca}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  textarea{width:100%;min-height:92px;resize:vertical;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:12px/1.5 Consolas,monospace;color:var(--ink);background:#fafbfe}
+  textarea:focus{outline:2px solid var(--brand-soft);border-color:var(--brand)}
+  label.field{display:block;font-size:12px;font-weight:600;color:var(--muted);margin:12px 0 5px}
+  .step{border-left:3px solid var(--line);padding-left:11px;margin:14px 0}
+  .step b{color:var(--brand);font-size:12px}
+  .status{font-size:12px;color:var(--muted);margin-top:8px;min-height:20px}
+  .full{grid-column:1/-1}
+  video,canvas{width:100%;border-radius:10px;background:#0f172a;display:block;border:1px solid var(--line)}
+  video{aspect-ratio:16/9;object-fit:contain}
+  canvas{aspect-ratio:16/10;cursor:crosshair;touch-action:none}
+  .stage{position:relative}
+  .overlay{position:absolute;inset:0;pointer-events:none;border-radius:10px}
+  .remote-cursor{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:2px solid #ff6b35;border-radius:50%;box-shadow:0 0 0 3px rgba(255,107,53,.25);transition:left .06s linear,top .06s linear;display:none}
+  .remote-cursor::after{content:"控制端";position:absolute;top:18px;left:12px;white-space:nowrap;background:#ff6b35;color:#fff;font-size:10px;padding:1px 5px;border-radius:4px}
+  .chat{height:150px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:10px;background:#fafbfe;font-size:12px}
+  .msg{margin:4px 0}
+  .msg b{color:var(--brand)}
+  .msg.sys{color:var(--muted)}
+  .log{height:110px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:#fafbfe;font:11px/1.7 Consolas,monospace;color:#475569}
+  .check{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);margin:8px 0}
+  .notice{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:12px 14px;font-size:12px;color:#475569;margin-top:18px}
+  .notice b{color:var(--ink)}
+  .kbd{font:11px Consolas,monospace;background:#eef2f7;padding:1px 5px;border-radius:4px}
+  .toast{position:fixed;right:20px;bottom:20px;background:#162033;color:#fff;padding:11px 16px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-size:13px;display:none;z-index:99;max-width:340px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>单文件远程控制 · WebRTC P2P</h1>
+      <div class="sub">零依赖 · 无需服务器 · 手动交换连接码 · 双方显式授权</div>
+    </div>
+    <span class="pill warn" id="globalStatus"><span class="dot"></span>未连接</span>
+  </header>
+
+  <div class="grid">
+    <!-- 被控端 -->
+    <section class="card">
+      <h2><span class="badge">A</span> 被控端（分享方）</h2>
+      <p class="hint">在想被控制的电脑上运行本文件，按下面步骤授权并生成连接码。</p>
+
+      <div class="step">
+        <b>步骤 1 · 授权共享</b>
+        <div class="row">
+          <button id="btnShare" class="primary">共享屏幕并生成邀请码</button>
+          <button id="btnNoShare">仅开启远程控制台（不共享屏幕）</button>
+        </div>
+        <div class="status" id="hostStatus">尚未开始。屏幕共享会弹出系统授权框，浏览器顶部也会持续显示共享提示。</div>
+      </div>
+
+      <div class="step">
+        <b>步骤 2 · 把邀请码发给控制端</b>
+        <textarea id="offerBox" placeholder="点击上方按钮后，这里会出现 RC1: 开头的邀请码" readonly></textarea>
+        <div class="row"><button id="btnCopyOffer">复制邀请码</button></div>
+      </div>
+
+      <div class="step">
+        <b>步骤 3 · 粘贴控制端回传的应答码</b>
+        <textarea id="answerBox" placeholder="粘贴 RC1: 开头的应答码"></textarea>
+        <div class="row"><button id="btnAccept" class="primary">完成连接</button><button id="btnStop" class="danger">停止并断开</button></div>
+        <div class="status" id="hostLink"></div>
+      </div>
+
+      <label class="check"><input type="checkbox" id="allowCmd" checked> 允许控制端发送通知 / 重置画板 / 请求停止共享等指令</label>
+      <div class="stage" style="margin-top:12px">
+        <video id="localVideo" autoplay muted playsinline style="display:none"></video>
+        <div class="overlay"><div class="remote-cursor" id="hostCursor"></div></div>
+      </div>
+    </section>
+
+    <!-- 控制端 -->
+    <section class="card">
+      <h2><span class="badge">B</span> 控制端（操作方）</h2>
+      <p class="hint">在另一台设备打开同一个 HTML 文件，粘贴被控端发来的邀请码。</p>
+
+      <div class="step">
+        <b>步骤 1 · 粘贴邀请码</b>
+        <textarea id="recvOffer" placeholder="粘贴被控端生成的 RC1: 邀请码"></textarea>
+        <div class="row"><button id="btnMakeAnswer" class="primary">生成应答码</button></div>
+      </div>
+
+      <div class="step">
+        <b>步骤 2 · 把应答码发回被控端</b>
+        <textarea id="answerOut" placeholder="这里会生成应答码，发回给被控端点击「完成连接」" readonly></textarea>
+        <div class="row"><button id="btnCopyAnswer">复制应答码</button></div>
+        <div class="status" id="ctrlStatus"></div>
+      </div>
+
+      <div class="stage">
+        <video id="remoteVideo" autoplay playsinline style="display:none"></video>
+        <div id="remotePlaceholder" style="aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;color:#94a3b8;border:1px dashed #cbd5e1;border-radius:10px;font-size:13px">连接成功后这里显示被控端共享的画面</div>
+      </div>
+    </section>
+
+    <!-- 远程控制台 -->
+    <section class="card">
+      <h2><span class="badge">C</span> 远程交互控制台（可实际操控）</h2>
+      <p class="hint">双方实时同步的画板与控件：在控制端拖动小球、拖动滑块、点击开关或涂鸦，被控端即时生效；被控端拥有最终状态裁决权。</p>
+      <canvas id="ctrlCanvasA" width="640" height="400"></canvas>
+      <div class="status" id="ctrlHintA">被控端视图 · 等待连接</div>
+      <div class="row" style="margin-top:10px">
+        <button id="btnPing">测延迟 (Ping)</button>
+        <button id="btnNotify">发送远程通知</button>
+        <button id="btnReset">重置画板</button>
+        <button id="btnAskStop">请求对方停止共享</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span class="badge">D</span> 控制端操作台</h2>
+      <p class="hint">与左侧画板镜像同步。按住拖动即可下发指针与操作指令。</p>
+      <canvas id="ctrlCanvasB" width="640" height="400"></canvas>
+      <div class="status" id="ctrlHintB">控制端视图 · 连接后可用</div>
+      <label class="field" for="chatInput">双向文本消息</label>
+      <div class="chat" id="chat"></div>
+      <div class="row">
+        <input id="chatInput" placeholder="输入消息后回车发送" style="flex:1;min-width:140px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;font-size:13px">
+        <button id="btnSendChat">发送</button>
+      </div>
+    </section>
+
+    <section class="card full">
+      <h2>事件日志</h2>
+      <div class="log" id="log"></div>
+      <div class="notice">
+        <b>能力边界与安全说明</b><br>
+        1. 单个 HTML 文件在浏览器沙箱内运行，<b>无法静默安装、后台常驻、自启动或绕过系统权限执行任意命令</b>；屏幕共享与连接均需对方主动确认，且随时可一键停止。<br>
+        2. 连接为浏览器原生 WebRTC 点对点直连，画面与指令不经过第三方服务器；本机交换连接码通过手动复制完成。若双方位于复杂对称 NAT 后，直连可能失败，需要自建 TURN 中继。<br>
+        3. 推荐用本地 HTTP 服务打开（<span class="kbd">python -m http.server 8000</span> 后访问 <span class="kbd">http://localhost:8000/remote-control.html</span>），比直接双击 <span class="kbd">file://</span> 兼容性更好。<br>
+        4. 如需扩展到控制自己的硬件 / 应用，可在 <span class="kbd">handleCommand()</span> 中注册白名单指令（示例已预留 <span class="kbd">custom</span> 通道）。
+      </div>
+    </section>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+  // 优先国内 STUN，其次官方兜底（仅用于地址探测，不中转数据）
+  const ICE_SERVERS = [
+    { urls: ['stun:stun.qq.com:3478', 'stun:stun.miwifi.com:3478'] },
+    { urls: ['stun:stun.l.google.com:19302'] }
+  ];
+
+  const $ = id => document.getElementById(id);
+  const logEl = $('log'), chatEl = $('chat');
+  let pc = null, dc = null, localStream = null, role = null, remoteState = null;
+  let board = { ball:{x:0.28,y:0.5}, slider:50, switch:false, strokes:[], cursor:{x:0,y:0,visible:false} };
+
+  function log(msg){
+    const t = new Date().toLocaleTimeString('zh-CN',{hour12:false});
+    logEl.insertAdjacentHTML('beforeend', `<div>[${t}] ${msg.replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</div>`);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function toast(msg){
+    const el = $('toast'); el.textContent = msg; el.style.display = 'block';
+    clearTimeout(el._t); el._t = setTimeout(()=>el.style.display='none', 3600);
+  }
+  function setStatus(text, kind=''){
+    const el = $('globalStatus');
+    el.className = 'pill ' + kind;
+    el.innerHTML = '<span class="dot"></span>' + text;
+  }
+  function chat(who, text, sys=false){
+    const d = document.createElement('div');
+    d.className = 'msg' + (sys?' sys':'');
+    d.innerHTML = sys ? text : `<b>${who}：</b>${text.replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}`;
+    chatEl.appendChild(d); chatEl.scrollTop = chatEl.scrollHeight;
+  }
+  function encodeCode(obj){
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b));
+    return 'RC1:' + btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+  function decodeCode(code){
+    let s = code.trim().replace(/^RC1:/,'').replace(/-/g,'+').replace(/_/g,'/');
+    while (s.length % 4) s += '=';
+    const bytes = Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  function waitIce(conn, timeout=7000){
+    return new Promise(resolve => {
+      if(conn.iceGatheringState === 'complete') return resolve();
+      let done = false;
+      const finish = () => { if(done) return; done = true; conn.removeEventListener('icegatheringstatechange', onChange); clearTimeout(timer); resolve(); };
+      const onChange = () => { if(conn.iceGatheringState === 'complete') finish(); };
+      conn.addEventListener('icegatheringstatechange', onChange);
+      const timer = setTimeout(finish, timeout);
+    });
+  }
+  function send(o){
+    if(dc && dc.readyState === 'open') dc.send(JSON.stringify(o));
+  }
+  function broadcastState(){ send({t:'state', state:board}); }
+  function closeAll(){
+    try{ dc && dc.close(); }catch(e){}
+    try{ pc && pc.close(); }catch(e){}
+    if(localStream){ localStream.getTracks().forEach(t=>t.stop()); localStream = null; }
+    dc = null; pc = null; remoteState = null;
+    $('localVideo').srcObject = null; $('localVideo').style.display = 'none';
+    $('remoteVideo').srcObject = null; $('remoteVideo').style.display = 'none';
+    $('remotePlaceholder').style.display = 'flex';
+    $('hostCursor').style.display = 'none';
+    setStatus('未连接','warn');
+    $('hostLink').textContent = '已断开';
+    $('ctrlStatus').textContent = '已断开';
+    $('ctrlHintA').textContent = '被控端视图 · 等待连接';
+    $('ctrlHintB').textContent = '控制端视图 · 等待连接';
+    log('连接已关闭');
+  }
+
+  function wireDataChannel(ch, isHost){
+    dc = ch;
+    ch.onopen = () => { log('数据通道已打开'); if(isHost) broadcastState(); };
+    ch.onclose = () => { log('数据通道关闭'); };
+    ch.onmessage = e => handleControlMessage(e.data);
+  }
+
+  // ---------- 被控端：建立 PC ----------
+  function makeHostPC(){
+    closeAll(); role = 'host';
+    pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    pc.onconnectionstatechange = () => {
+      const s = pc.connectionState;
+      log('连接状态：' + s);
+      if(s === 'connected'){ setStatus('已连接 · 被控端','ok'); $('ctrlHintA').textContent = '被控端视图 · 已连接'; chat('系统','连接已建立',true); }
+      if(s === 'failed' || s === 'disconnected'){ setStatus('连接异常：'+s,'warn'); }
+    };
+    pc.ondatachannel = e => wireDataChannel(e.channel, true);
+    return pc;
+  }
+
+  async function startHost(withScreen){
+    if(!window.RTCPeerConnection){ alert('当前浏览器不支持 WebRTC'); return; }
+    makeHostPC();
+    try{
+      if(withScreen){
+        localStream = await navigator.mediaDevices.getDisplayMedia({ video:{ frameRate:15 }, audio:false });
+        localStream.getVideoTracks()[0].onended = () => { log('屏幕共享被用户终止'); closeAll(); };
+        localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+        const v = $('localVideo'); v.srcObject = localStream; v.style.display = 'block';
+      }
+      const channel = pc.createDataChannel('control', { ordered:true });
+      wireDataChannel(channel, true);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await waitIce(pc);
+      $('offerBox').value = encodeCode({ type:'offer', sdp: pc.localDescription.sdp, screen:withScreen });
+      $('hostStatus').textContent = withScreen
+        ? '已获得屏幕共享授权，邀请码已生成（含视频轨）。'
+        : '已开启远程控制台，邀请码已生成（不含屏幕画面）。';
+      log('已生成邀请码，屏幕共享=' + withScreen);
+    }catch(err){
+      log('被控端初始化失败：' + err.message);
+      $('hostStatus').textContent = '失败：' + err.message + '（若取消了共享授权属正常现象）';
+    }
+  }
+
+  async function acceptAnswer(){
+    if(!pc || !pc.localDescription){ alert('请先生成邀请码'); return; }
+    try{
+      const msg = decodeCode($('answerBox').value);
+      if(msg.type !== 'answer') throw new Error('不是有效的应答码');
+      await pc.setRemoteDescription({ type:'answer', sdp:msg.sdp });
+      $('hostLink').textContent = '已载入应答码，等待 P2P 握手完成…';
+      log('已设置远端应答');
+    }catch(err){ alert('应答码解析失败：' + err.message); }
+  }
+
+  // ---------- 控制端：应答 ----------
+  async function makeAnswer(){
+    if(!window.RTCPeerConnection){ alert('当前浏览器不支持 WebRTC'); return; }
+    closeAll(); role = 'controller';
+    try{
+      const msg = decodeCode($('recvOffer').value);
+      if(msg.type !== 'offer') throw new Error('不是有效的邀请码');
+      pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      pc.ontrack = e => {
+        const v = $('remoteVideo'); v.srcObject = e.streams[0]; v.style.display = 'block';
+        $('remotePlaceholder').style.display = 'none';
+        log('收到被控端视频流');
+      };
+      pc.onconnectionstatechange = () => {
+        const s = pc.connectionState;
+        log('连接状态：' + s);
+        if(s === 'connected'){ setStatus('已连接 · 控制端','ok'); $('ctrlHintB').textContent = '控制端视图 · 已连接'; chat('系统','已接入被控端，操作需对方知情同意',true); }
+      };
+      pc.ondatachannel = e => wireDataChannel(e.channel, false);
+      await pc.setRemoteDescription({ type:'offer', sdp:msg.sdp });
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await waitIce(pc);
+      $('answerOut').value = encodeCode({ type:'answer', sdp: pc.localDescription.sdp });
+      $('ctrlStatus').textContent = '应答码已生成，请发回被控端完成连接。' + (msg.screen ? '（对方已授权屏幕共享）' : '（对方仅开启控制台）');
+      log('已生成应答码');
+    }catch(err){ alert('邀请码解析失败：' + err.message); log('控制端失败：' + err.message); }
+  }
+
+  // ---------- 指令处理 ----------
+  // 扩展点：如需控制自己的应用/设备，在这里增加白名单指令即可
+  function handleCommand(cmd, payload){
+    if(!$('allowCmd').checked && ['notify','stop','reset'].includes(cmd)){
+      send({t:'cmdResult', cmd, ok:false, reason:'被控端未允许该指令'});
+      return;
+    }
+    switch(cmd){
+      case 'ping':
+        send({t:'pong', echo:payload}); break;
+      case 'notify':
+        toast('远程通知：' + (payload || '来自控制端'));
+        send({t:'cmdResult', cmd, ok:true}); break;
+      case 'reset':
+        board = { ball:{x:0.28,y:0.5}, slider:50, switch:false, strokes:[], cursor:{x:0,y:0,visible:false} };
+        broadcastState(); renderCanvas('ctrlCanvasA', board, 'host');
+        send({t:'cmdResult', cmd, ok:true}); break;
+      case 'stop':
+        if(confirm('控制端请求停止共享/断开连接，是否同意？')) closeAll();
+        else send({t:'cmdResult', cmd, ok:false, reason:'被控端拒绝'});
+        break;
+      case 'custom':
+        // 自定义指令示例：派发到页面供宿主业务逻辑监听
+        window.dispatchEvent(new CustomEvent('remote-command', { detail: payload }));
+        send({t:'cmdResult', cmd, ok:true}); break;
+      default:
+        send({t:'cmdResult', cmd, ok:false, reason:'未知指令'});
+    }
+  }
+
+  function handleControlMessage(raw){
+    let m; try{ m = JSON.parse(raw); }catch(e){ return; }
+    switch(m.t){
+      case 'state':
+        remoteState = m.state;
+        renderCanvas('ctrlCanvasB', remoteState, 'controller');
+        break;
+      case 'pointer': {
+        const x = Math.max(0, Math.min(1, m.x)), y = Math.max(0, Math.min(1, m.y));
+        const cur = $('hostCursor');
+        cur.style.display = 'block';
+        cur.style.left = (x*100) + '%'; cur.style.top = (y*100) + '%';
+        board.cursor = { x, y, visible:true };
+        applyRemoteInput(m);
+        renderCanvas('ctrlCanvasA', board, 'host');
+        broadcastState();
+        break;
+      }
+      case 'leave':
+        board.cursor.visible = false;
+        $('hostCursor').style.display = 'none';
+        broadcastState();
+        break;
+      case 'chat':
+        chat(role === 'host' ? '控制端' : '被控端', m.text);
+        break;
+      case 'cmd':
+        handleCommand(m.cmd, m.payload);
+        break;
+      case 'pong': {
+        const ms = performance.now() - m.echo;
+        toast('往返延迟：' + ms.toFixed(0) + ' ms');
+        chat('系统','Ping 往返延迟 ' + ms.toFixed(0) + ' ms',true);
+        break;
+      }
+      case 'cmdResult':
+        toast('指令 ' + m.cmd + '：' + (m.ok ? '已执行' : '被拒绝（' + (m.reason||'') + '）'));
+        break;
+    }
+  }
+
+  // ---------- 共享画板与控件 ----------
+  const hit = (x, y) => {
+    const bx = board.ball.x, by = board.ball.y;
+    if(Math.hypot(x-bx, y-by) < 0.065) return 'ball';
+    if(x > 0.12 && x < 0.88 && Math.abs(y-0.72) < 0.045) return 'slider';
+    if(x > 0.72 && x < 0.90 && y > 0.10 && y < 0.22) return 'switch';
+    return 'draw';
+  };
+  let dragMode = null;
+  function applyRemoteInput(m){
+    const x = m.x, y = m.y;
+    if(m.type === 'down'){
+      dragMode = hit(x,y);
+      if(dragMode === 'ball'){ board.ball = {x,y}; }
+      else if(dragMode === 'slider'){ board.slider = Math.round(Math.max(0,Math.min(1,(x-0.12)/0.76))*100); }
+      else if(dragMode === 'switch'){ board.switch = !board.switch; }
+      else { board.strokes.push({ start:true, x, y }); }
+    } else if(m.type === 'move' && m.down){
+      if(dragMode === 'ball') board.ball = {x,y};
+      else if(dragMode === 'slider') board.slider = Math.round(Math.max(0,Math.min(1,(x-0.12)/0.76))*100);
+      else if(dragMode === 'draw') board.strokes.push({ start:false, x, y });
+    }
+    if(board.strokes.length > 1400) board.strokes = board.strokes.slice(-700);
+  }
+
+  if(!CanvasRenderingContext2D.prototype.roundRect){
+    CanvasRenderingContext2D.prototype.roundRect = function(x,y,w,h,r){
+      r = Math.min(r, w/2, h/2);
+      this.moveTo(x+r,y); this.arcTo(x+w,y,x+w,y+h,r); this.arcTo(x+w,y+h,x,y+h,r);
+      this.arcTo(x,y+h,x,y,r); this.arcTo(x,y,x+w,y,r); this.closePath(); return this;
+    };
+  }
+
+  function renderCanvas(id, st, viewer){
+    const c = $(id), g = c.getContext('2d'), W = c.width, H = c.height;
+    g.clearRect(0,0,W,H);
+    g.fillStyle = '#f8fafc'; g.fillRect(0,0,W,H);
+    g.strokeStyle = '#e2e8f0'; g.lineWidth = 1;
+    for(let i=1;i<8;i++){ g.beginPath(); g.moveTo(W*i/8,0); g.lineTo(W*i/8,H); g.stroke(); }
+    for(let i=1;i<5;i++){ g.beginPath(); g.moveTo(0,H*i/5); g.lineTo(W,H*i/5); g.stroke(); }
+
+    // 标题
+    g.fillStyle = '#94a3b8'; g.font = '600 12px "Microsoft YaHei",sans-serif';
+    g.fillText(viewer === 'host' ? '被控端 · 状态以本端为准' : '控制端 · 实时镜像', 16, 24);
+
+    // 涂鸦
+    g.strokeStyle = '#3b5bdb'; g.lineWidth = 2.5; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath();
+    st.strokes.forEach(p => {
+      const px = p.x*W, py = p.y*H;
+      if(p.start) g.moveTo(px,py); else g.lineTo(px,py);
+    });
+    g.stroke();
+
+    // 开关
+    const sx = 0.72*W, sy = 0.10*H, sw = 0.18*W, sh = 0.12*H;
+    g.fillStyle = st.switch ? '#0f9d58' : '#cbd5e1';
+    g.beginPath(); g.roundRect(sx,sy,sw,sh,sh/2); g.fill();
+    g.fillStyle = '#fff';
+    g.beginPath(); g.arc(st.switch ? sx+sw-sh/2 : sx+sh/2, sy+sh/2, sh/2-3, 0, Math.PI*2); g.fill();
+    g.fillStyle = '#475569'; g.font = '600 12px "Microsoft YaHei",sans-serif';
+    g.fillText('远程开关：' + (st.switch ? '开' : '关'), sx-95, sy+sh/2+4);
+
+    // 滑块
+    const lx = 0.12*W, ly = 0.72*H, lw = 0.76*W;
+    g.fillStyle = '#e2e8f0'; g.beginPath(); g.roundRect(lx,ly-5,lw,10,5); g.fill();
+    g.fillStyle = '#3b5bdb'; g.beginPath(); g.roundRect(lx,ly-5,lw*st.slider/100,10,5); g.fill();
+    g.fillStyle = '#fff'; g.strokeStyle = '#3b5bdb'; g.lineWidth = 3;
+    g.beginPath(); g.arc(lx+lw*st.slider/100, ly, 11, 0, Math.PI*2); g.fill(); g.stroke();
+    g.fillStyle = '#475569'; g.fillText('远程滑块：' + st.slider + '%', lx, ly-18);
+
+    // 可拖动小球
+    g.fillStyle = '#ff6b35'; g.strokeStyle = '#fff'; g.lineWidth = 3;
+    g.beginPath(); g.arc(st.ball.x*W, st.ball.y*H, 28, 0, Math.PI*2); g.fill(); g.stroke();
+    g.fillStyle = '#fff'; g.font = '600 11px "Microsoft YaHei",sans-serif';
+    g.fillText('拖动我', st.ball.x*W-18, st.ball.y*H+4);
+
+    // 远端指针
+    if(st.cursor && st.cursor.visible){
+      const cx = st.cursor.x*W, cy = st.cursor.y*H;
+      g.strokeStyle = '#ff6b35'; g.lineWidth = 2;
+      g.beginPath(); g.arc(cx,cy,9,0,Math.PI*2); g.stroke();
+    }
+  }
+
+  function bindCanvas(id, isController){
+    const c = $(id), down = { state:false };
+    const pos = e => {
+      const r = c.getBoundingClientRect();
+      const p = e.touches ? e.touches[0] : e;
+      return { x: Math.max(0,Math.min(1,(p.clientX-r.left)/r.width)), y: Math.max(0,Math.min(1,(p.clientY-r.top)/r.height)) };
+    };
+    const emit = (type, e) => {
+      const p = pos(e);
+      if(isController){
+        send({ t:'pointer', type, down:down.state, x:p.x, y:p.y });
+      } else {
+        // 被控端本地操作也直接生效并同步
+        applyRemoteInput({ type, down:down.state, x:p.x, y:p.y });
+        board.cursor = {x:p.x,y:p.y,visible:true};
+        renderCanvas(id, board, 'host'); broadcastState();
+      }
+    };
+    c.addEventListener('mousedown', e=>{ down.state=true; emit('down',e); });
+    window.addEventListener('mouseup', ()=>{ if(down.state){ down.state=false; if(isController) send({t:'pointer',type:'up',down:false,x:0,y:0}); } });
+    c.addEventListener('mousemove', e=>{ if(down.state) emit('move',e); });
+    c.addEventListener('mouseleave', ()=>{ if(isController) send({t:'leave'}); });
+    c.addEventListener('touchstart', e=>{ e.preventDefault(); down.state=true; emit('down',e); }, {passive:false});
+    c.addEventListener('touchmove', e=>{ e.preventDefault(); if(down.state) emit('move',e); }, {passive:false});
+  }
+  bindCanvas('ctrlCanvasA', false);
+  bindCanvas('ctrlCanvasB', true);
+
+  // ---------- 按钮绑定 ----------
+  $('btnShare').onclick = () => startHost(true);
+  $('btnNoShare').onclick = () => startHost(false);
+  $('btnAccept').onclick = acceptAnswer;
+  $('btnStop').onclick = closeAll;
+  $('btnMakeAnswer').onclick = makeAnswer;
+  const copy = (id, name) => {
+    const v = $(id).value;
+    if(!v){ alert('请先生成' + name); return; }
+    navigator.clipboard.writeText(v).then(()=>toast(name + '已复制'), ()=>{ $(id).select(); document.execCommand('copy'); toast(name + '已复制'); });
+  };
+  $('btnCopyOffer').onclick = () => copy('offerBox','邀请码');
+  $('btnCopyAnswer').onclick = () => copy('answerOut','应答码');
+  $('btnPing').onclick = () => send({t:'cmd', cmd:'ping', payload: performance.now()});
+  $('btnNotify').onclick = () => send({t:'cmd', cmd:'notify', payload:'你好，这是一条远程通知'});
+  $('btnReset').onclick = () => send({t:'cmd', cmd:'reset'});
+  $('btnAskStop').onclick = () => send({t:'cmd', cmd:'stop'});
+  const sendChat = () => {
+    const v = $('chatInput').value.trim(); if(!v) return;
+    chat(role === 'host' ? '我（被控端）' : '我（控制端）', v);
+    send({t:'chat', text:v}); $('chatInput').value = '';
+  };
+  $('btnSendChat').onclick = sendChat;
+  $('chatInput').addEventListener('keydown', e => { if(e.key === 'Enter') sendChat(); });
+
+  renderCanvas('ctrlCanvasA', board, 'host');
+  renderCanvas('ctrlCanvasB', board, 'controller');
+  log('页面就绪：请选择「被控端」或「控制端」开始');
+})();
+</script>
+</body>
+</html>
